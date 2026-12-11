@@ -257,6 +257,10 @@ body:not(.signed-in) .app{display:none}
 @media (max-width:640px){.fx{grid-template-columns:minmax(0,1fr) minmax(110px,150px)}.fx>label.chk{grid-column:1/-1}}
 body.mobile .fx{grid-template-columns:minmax(0,1fr) minmax(110px,150px)}
 body.mobile .fx>label.chk{grid-column:1/-1}
+.pagrow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(150px,230px);gap:calc(12px*var(--k));align-items:center;padding:calc(10px*var(--k)) 0;border-bottom:1px solid var(--line)}
+tr.grp td{font-size:10.5px;font-weight:900;text-transform:uppercase;letter-spacing:.1em;color:var(--gold);padding-top:14px;border-bottom:1px solid var(--line-soft)}
+@media (max-width:640px){.pagrow{grid-template-columns:1fr}}
+body.mobile .pagrow{grid-template-columns:1fr}
 </style>
 </head>
 <body>
@@ -424,8 +428,9 @@ function nextPay(day){
   if(dt<t){var nm=new Date(y,m+1,1);dt=new Date(nm.getFullYear(),nm.getMonth(),clampDay(nm.getFullYear(),nm.getMonth(),day));}
   return dt;
 }
-function despCats(){return S.categories.filter(function(c){return c.type!=='receita';});}
-function recCats(){return S.categories.filter(function(c){return c.type==='receita';});}
+function ordenaCats(l){return l.slice().sort(function(a,b){return String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{sensitivity:'base'});});}
+function despCats(){return ordenaCats(S.categories.filter(function(c){return c.type!=='receita';}));}
+function recCats(){return ordenaCats(S.categories.filter(function(c){return c.type==='receita';}));}
 function catOptions(sel,withNone,type){
   var h=withNone?'<option value="">Sem categoria</option>':'';
   var lista=type==='receita'?recCats():(type==='despesa'?despCats():S.categories);
@@ -510,6 +515,24 @@ function freqOf(m){
   return o;
 }
 function cardInvoice(c,ref){var t=0;allCharges().forEach(function(x){if(x.cardId===c.id&&x.ref===ref)t+=x.value;});return t;}
+function bancoOptions(sel){
+  if(!S.accounts.length)return '<option value="">Crie uma conta em Contas</option>';
+  var h='<option value="">Qual banco?</option>';
+  S.accounts.forEach(function(a){h+='<option value="'+a.id+'"'+(a.id===sel?' selected':'')+'>'+esc(a.name)+'</option>';});
+  return h;
+}
+function pagarFaturasHtml(m){
+  if(!S.cards.length)return '';
+  var dias=monthRangeOf(m).e.getDate();
+  var linhas=S.cards.map(function(c){
+    var inv=cardInvoice(c,monthShift(m,-cardOffset(c))),dd=Math.min(cardDueDay(c),dias);
+    var on=!!c.pagas&&typeof c.pagas[m]==='string',banco=on?(c.pagas[m]||''):'';
+    return '<div class="pagrow"><div><b>'+esc(c.name)+'</b><div class="muted">fatura '+brl(inv)+' · vence dia '+pad(dd)+'/'+m.slice(5,7)+'</div></div>'
+      +'<label class="switch"><input type="checkbox" data-chg="pagaFatura" data-id="'+c.id+'" data-ym="'+m+'"'+(on?' checked':'')+'><span class="slider"></span><span>Pagar</span></label>'
+      +(on?'<select class="inp" data-chg="pagaBanco" data-id="'+c.id+'" data-ym="'+m+'">'+bancoOptions(banco)+'</select>':'<span class="muted">não pago</span>')+'</div>';
+  }).join('');
+  return '<section class="panel"><h3>Pagar fatura · '+mLong(m)+'</h3><p class="muted">Marque Pagar e escolha o banco de onde saiu o dinheiro. O valor sai dessa conta no dia do vencimento. A compra já conta em Despesas na data em que foi feita, então não é contada de novo.</p>'+linhas+'</section>';
+}
 function firstAcc(){return S.accounts[0]?S.accounts[0].id:'';}
 function accOptions(sel,withNone){
   if(!S.accounts.length&&!withNone)return '<option value="">Crie uma conta em Contas</option>';
@@ -536,6 +559,17 @@ function accMoves(acc,s,e){
   fixedIn(s,e).forEach(function(f){
     var orig=byId(S.fixed,f.id);
     if(orig&&orig.accountId===acc.id)out.push({date:f.iso,value:-f.value,label:f.name,kind:'fixa'});
+  });
+  S.cards.forEach(function(c){
+    if(!c.pagas)return;
+    Object.keys(c.pagas).forEach(function(ym){
+      if(c.pagas[ym]!==acc.id)return;
+      var val=cardInvoice(c,monthShift(ym,-cardOffset(c)));
+      if(!(val>0))return;
+      var ano=+ym.slice(0,4),mes=+ym.slice(5,7),ultimo=new Date(ano,mes,0).getDate();
+      var iso=isoDate(new Date(ano,mes-1,Math.min(cardDueDay(c),ultimo)));
+      if(iso>=sStr&&iso<=eStr)out.push({date:iso,value:-val,label:'Fatura '+c.name,kind:'fatura'});
+    });
   });
   out.sort(function(a,b){return a.date<b.date?-1:(a.date>b.date?1:0);});
   return out;
@@ -951,6 +985,7 @@ VIEWS.cartao={
       +'<section class="panel"><h3>Seus cartões</h3>'
       +(cardRows?'<div class="tblwrap"><table class="tbl"><thead><tr><th>Cartão</th><th>Limite</th><th>Fecha dia</th><th>Vence dia</th><th class="num">Fatura</th><th></th></tr></thead><tbody>'+cardRows+'</tbody></table></div>':'<p class="empty">Nenhum cartão cadastrado.</p>')
       +'</section>'
+      +pagarFaturasHtml(m)
       +'<section class="panel"><h3>Gastos por categoria · '+mLong(m)+'</h3>'+barras+'</section>'
       +'<section class="panel"><h3>Compras e parcelas do mês</h3>'+(lista?'<ul class="txlist">'+lista+'</ul>':'<p class="empty">Nenhuma compra neste mês.</p>')+'</section>';
   }
@@ -966,7 +1001,7 @@ VIEWS.contas={
       entM+=ent;saiM+=sai;
       var lista=mv.length
         ?'<ul class="txlist">'+mv.slice().reverse().map(function(x){
-            var fut=x.date>hoje,tipo=x.kind==='lanc'?'lançamento':(x.kind==='salario'?'salário':'conta fixa');
+            var fut=x.date>hoje,tipo=x.kind==='lanc'?'lançamento':(x.kind==='salario'?'salário':(x.kind==='fatura'?'fatura do cartão':'conta fixa'));
             return '<li class="lrow'+(fut?' fut':'')+'"><span class="txd">'+fmtDate(x.date)+' · '+esc(x.label)+'</span>'
               +'<span class="acc-chip">'+tipo+'</span>'
               +'<b class="'+(x.value>=0?'green':'pink')+'">'+(x.value>=0?'+':'−')+brl(Math.abs(x.value))+'</b>'
@@ -1145,7 +1180,7 @@ function lancHtml(){
 }
 function catsHtml(){
   var m=S.ui.month,bc=spentByCat(m),rc=recByCat(m);
-  var rows=S.categories.map(function(c){
+  var linha=function(c){
     var isR=c.type==='receita',val=isR?(rc[c.id]||0):(bc[c.id]||0);
     return '<tr><td><input type="color" class="colorpick" value="'+c.color+'" data-chg="catColor" data-id="'+c.id+'"></td>'
       +'<td><input class="inp" value="'+esc(c.name)+'" data-chg="catName" data-id="'+c.id+'"></td>'
@@ -1154,14 +1189,16 @@ function catsHtml(){
       +'<td class="num">'+brl(val)+'</td>'
       +'<td class="num">'+countAllCat(c.id)+'</td>'
       +'<td><button class="mini" data-act="delCat" data-id="'+c.id+'">Excluir</button></td></tr>';
-  }).join('');
+  };
+  var rows='<tr class="grp"><td colspan="7">Despesas</td></tr>'+despCats().map(linha).join('')
+    +'<tr class="grp"><td colspan="7">Receitas</td></tr>'+recCats().map(linha).join('');
   return '<section class="panel"><h3>Nova categoria</h3><form data-form="addCat" class="formgrid">'
     +'<input class="inp" name="nome" placeholder="Nome da categoria">'
     +'<input class="colorpick" name="cor" type="color" value="'+CORES[S.categories.length%CORES.length]+'">'
     +'<select class="inp" name="tipo"><option value="despesa">Despesa</option><option value="receita">Receita</option></select>'
     +'<input class="inp" name="orc" type="number" step="0.01" min="0" placeholder="Orçamento mensal (despesa)">'
     +'<button class="btn pink" type="submit">Adicionar categoria</button></form>'
-    +'<p class="muted">As categorias de receita (Salário, Bonificação, Empréstimo, Investimento e Presente) aparecem na aba Receita. Ao excluir uma categoria, os lançamentos dela ficam como “Sem categoria”.</p></section>'
+    +'<p class="muted">As categorias ficam sempre em ordem alfabética, separadas em Despesas e Receitas. Ao excluir uma categoria, os lançamentos dela ficam como “Sem categoria”.</p></section>'
     +'<section class="panel"><h3>Suas categorias</h3><div class="tblwrap"><table class="tbl">'
     +'<thead><tr><th>Cor</th><th>Nome</th><th>Tipo</th><th>Orçamento</th><th class="num">No mês</th><th class="num">Lançamentos</th><th></th></tr></thead>'
     +'<tbody>'+rows+'</tbody></table></div></section>';
@@ -1581,6 +1618,8 @@ var CHG={
   modoCalc:function(el){S.ui.calcMode=el.checked?'desafio':'juros';render();},
   salaryAcc:function(el){S.salary.accountId=el.value||null;saveSoft();},
   fixAcc:function(el){var f=byId(S.fixed,el.dataset.id);if(f){f.accountId=el.value||null;saveSoft();}},
+  pagaFatura:function(el){var c=byId(S.cards,el.dataset.id);if(!c)return;c.pagas=c.pagas||{};if(el.checked)c.pagas[el.dataset.ym]=firstAcc()||'';else delete c.pagas[el.dataset.ym];persist();},
+  pagaBanco:function(el){var c=byId(S.cards,el.dataset.id);if(!c)return;c.pagas=c.pagas||{};c.pagas[el.dataset.ym]=el.value||'';persist();},
   goalTarget:function(el){var g=byId(S.goals,el.dataset.id);if(g){g.target=Math.max(0,num(el.value));saveSoft();}}
 };
 
