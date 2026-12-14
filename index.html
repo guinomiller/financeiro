@@ -314,7 +314,7 @@ body.mobile .pagrow{grid-template-columns:1fr}
   <p class="motto">Quem anota controla. Quem controla guarda. Quem guarda conquista.</p>
   <nav class="tabs" id="tabs" aria-label="Seções"></nav>
   <main id="view"></main>
-  <p class="foot">Versão 1.0 · valores em reais (BRL) · dados salvos na nuvem · iPhone: Compartilhar → Adicionar à Tela de Início</p>
+  <p class="foot">Versão 9 (13/12/2026) · valores em reais (BRL) · dados salvos na nuvem · iPhone: Compartilhar → Adicionar à Tela de Início</p>
 </div>
 <script>
 (function(){
@@ -521,13 +521,26 @@ function bancoOptions(sel){
   S.accounts.forEach(function(a){h+='<option value="'+a.id+'"'+(a.id===sel?' selected':'')+'>'+esc(a.name)+'</option>';});
   return h;
 }
+function faturaCharges(m){
+  return allCharges().filter(function(x){
+    var c=byId(S.cards,x.cardId);
+    return !!c&&x.ref===monthShift(m,-cardOffset(c));
+  });
+}
+function cicloFatura(c,ref){
+  var y=+ref.slice(0,4),mo=+ref.slice(5,7),f=cardCloseDay(c);
+  var diasAnt=new Date(y,mo-1,0).getDate(),diasRef=new Date(y,mo,0).getDate();
+  var ini=f+1<=diasAnt?new Date(y,mo-2,f+1):new Date(y,mo-1,1);
+  var fim=new Date(y,mo-1,Math.min(f,diasRef));
+  return 'compras de '+pad(ini.getDate())+'/'+pad(ini.getMonth()+1)+' a '+pad(fim.getDate())+'/'+pad(fim.getMonth()+1);
+}
 function pagarFaturasHtml(m){
   if(!S.cards.length)return '';
   var dias=monthRangeOf(m).e.getDate();
   var linhas=S.cards.map(function(c){
     var inv=cardInvoice(c,monthShift(m,-cardOffset(c))),dd=Math.min(cardDueDay(c),dias);
     var on=!!c.pagas&&typeof c.pagas[m]==='string',banco=on?(c.pagas[m]||''):'';
-    return '<div class="pagrow"><div><b>'+esc(c.name)+'</b><div class="muted">fatura '+brl(inv)+' · vence dia '+pad(dd)+'/'+m.slice(5,7)+'</div></div>'
+    return '<div class="pagrow"><div><b>'+esc(c.name)+'</b><div class="muted">fatura '+brl(inv)+' · '+cicloFatura(c,monthShift(m,-cardOffset(c)))+' · vence dia '+pad(dd)+'/'+m.slice(5,7)+'</div></div>'
       +'<label class="switch"><input type="checkbox" data-chg="pagaFatura" data-id="'+c.id+'" data-ym="'+m+'"'+(on?' checked':'')+'><span class="slider"></span><span>Pagar</span></label>'
       +(on?'<select class="inp" data-chg="pagaBanco" data-id="'+c.id+'" data-ym="'+m+'">'+bancoOptions(banco)+'</select>':'<span class="muted">não pago</span>')+'</div>';
   }).join('');
@@ -849,6 +862,13 @@ VIEWS.despesas={
   }
 };
 /* ===================== 2. EMPRÉSTIMOS ===================== */
+function loanSched(l){
+  var n=parseInt(l.parcelas,10)||0,ins=num(l.installment),p=paidOf(l);
+  if(!l.start||!(n>0))return null;
+  var ini=parseIso(l.start),hoje=startToday(),pagas=ins>0?Math.min(n,Math.floor(p/ins+0.0001)):0,vencidas=0;
+  for(var k=1;k<=n;k++){if(addMonthsDate(ini,k)<=hoje)vencidas++;else break;}
+  return {n:n,pagas:pagas,restam:n-pagas,prox:pagas<n?addMonthsDate(ini,pagas+1):null,fim:addMonthsDate(ini,n),atraso:Math.max(0,vencidas-pagas)};
+}
 VIEWS.emprestimos={
   html:function(){
     var tot=0,paid=0,inst=0,sd=0;
@@ -856,19 +876,29 @@ VIEWS.emprestimos={
     var prog=tot>0?clamp(paid/tot,0,1)*100:0;
     var cards=S.loans.map(function(l){
       var t=num(l.total),p=paidOf(l),s=Math.max(0,t-p),ins=num(l.installment),pr=t>0?clamp(p/t,0,1)*100:0;
-      var rest=ins>0?Math.ceil(s/ins):'—';
+      var sc=loanSched(l);
+      var rest=sc?sc.restam:(ins>0?Math.ceil(s/ins):'—');
       var pays=(l.payments||[]).slice().sort(function(a,b){return String(b.date||'').localeCompare(String(a.date||''));});
       var li=pays.map(function(x){
         return '<li><span>'+fmtDate(x.date)+'</span><b class="green">'+brl(x.value)+'</b><button class="mini" data-act="delPayment" data-loan="'+l.id+'" data-id="'+x.id+'">Excluir</button></li>';
       }).join('')||'<li class="empty">Nenhum pagamento registrado.</li>';
+      var info=sc
+        ?'<p class="muted">'+(sc.restam>0?'Próxima parcela: '+fmtDateObj(sc.prox)+' · ':'Empréstimo quitado · ')+'termina em '+pad(sc.fim.getMonth()+1)+'/'+sc.fim.getFullYear()+' · '+sc.pagas+' de '+sc.n+' parcelas pagas'+(sc.atraso>0?' · <b class="pink">em atraso: '+sc.atraso+(sc.atraso>1?' parcelas':' parcela')+'</b>':'')+'</p>'
+        :'<p class="muted">Informe a data de início e o número de parcelas abaixo para ver o calendário.</p>';
       return '<article class="panel"><div class="row between"><h3>'+esc(l.name)+'</h3><button class="mini" data-act="delLoan" data-id="'+l.id+'">Excluir</button></div>'
         +'<div class="bar big"><div class="fill" style="width:'+pr.toFixed(1)+'%;background:linear-gradient(90deg,#22e6ff,#3dff8f);box-shadow:0 0 12px #22e6ff"></div></div>'
+        +info
         +'<div class="mgrid">'+mstat('Valor total',brl(t),'cyan')+mstat('Já pago',brl(p),'green')+mstat('Parcela mensal',brl(ins),'orange')
         +mstat('Saldo devedor',brl(s),'pink')+mstat('Progresso',pct(pr),'gold')+mstat('Parcelas restantes',rest,'')+'</div>'
         +'<form data-form="addPayment" data-id="'+l.id+'" class="row wrap pay">'
         +'<input class="inp" name="valor" type="number" step="0.01" min="0" placeholder="Valor pago">'
         +dateField('pag-'+l.id,defaultDate(S.ui.month))
         +'<button class="btn green" type="submit">Registrar pagamento</button></form>'
+        +'<form data-form="loanInfo" data-id="'+l.id+'" class="row wrap pay">'
+        +'<span class="muted">Início:</span>'
+        +dateField('li-'+l.id,l.start||todayStr())
+        +'<input class="inp" name="parcelas" type="number" min="1" max="600" value="'+(parseInt(l.parcelas,10)||'')+'" placeholder="Nº de parcelas">'
+        +'<button class="btn cyan" type="submit">Salvar início e parcelas</button></form>'
         +'<ul class="list">'+li+'</ul></article>';
     }).join('');
     return '<section class="grid4">'
@@ -882,6 +912,9 @@ VIEWS.emprestimos={
       +'<input class="inp" name="nome" placeholder="Nome (ex.: Financiamento do carro)">'
       +'<input class="inp" name="total" type="number" step="0.01" min="0" placeholder="Valor total">'
       +'<input class="inp" name="parcela" type="number" step="0.01" min="0" placeholder="Parcela mensal">'
+      +'<small class="muted">Data de início do empréstimo</small>'
+      +dateField('loanNew',todayStr())
+      +'<input class="inp" name="parcelas" type="number" min="1" max="600" placeholder="Número de parcelas">'
       +'<button class="btn cyan" type="submit">Adicionar empréstimo</button></form></div>'
       +'<div class="panel"><h3>Progresso geral</h3><div class="kpi gold">'+pct(prog)+'</div>'
       +'<div class="bar big"><div class="fill" style="width:'+prog.toFixed(1)+'%;background:linear-gradient(90deg,#ffd447,#3dff8f);box-shadow:0 0 12px #ffd447"></div></div>'
@@ -930,17 +963,17 @@ VIEWS.receita={
 /* ===================== 4b. CARTÃO DE CRÉDITO ===================== */
 VIEWS.cartao={
   html:function(){
-    var m=S.ui.month,mr=monthRangeOf(m),ini=isoDate(mr.s),fim=isoDate(mr.e);
-    var mes=allCharges().filter(function(x){return x.iso>=ini&&x.iso<=fim;});
-    var total=mes.reduce(function(a,x){return a+x.value;},0),faturas=0;
+    var m=S.ui.month,mr=monthRangeOf(m);
+    var mes=faturaCharges(m);
+    var faturas=0;
     var cardRows=S.cards.map(function(c){
-      var inv=cardInvoice(c,monthShift(m,-cardOffset(c))),dd=Math.min(cardDueDay(c),mr.e.getDate());
+      var ref=monthShift(m,-cardOffset(c)),inv=cardInvoice(c,ref),dd=Math.min(cardDueDay(c),mr.e.getDate());
       faturas+=inv;
       return '<tr><td><input class="inp" value="'+esc(c.name)+'" data-chg="cardName" data-id="'+c.id+'"></td>'
         +'<td><input class="inp" type="number" step="0.01" min="0" value="'+num(c.limit)+'" data-chg="cardLimit" data-id="'+c.id+'"></td>'
         +'<td><button class="mini" data-act="openPick" data-kind="cardClose" data-id="'+c.id+'">dia '+cardCloseDay(c)+'</button></td>'
         +'<td><button class="mini" data-act="openPick" data-kind="card" data-id="'+c.id+'">dia '+cardDueDay(c)+'</button></td>'
-        +'<td class="num">'+brl(inv)+'<br><small class="muted">vence dia '+pad(dd)+'/'+m.slice(5,7)+'</small></td>'
+        +'<td class="num">'+brl(inv)+'<br><small class="muted">'+cicloFatura(c,ref)+'</small><br><small class="muted">vence dia '+pad(dd)+'/'+m.slice(5,7)+'</small></td>'
         +'<td><button class="mini" data-act="delCard" data-id="'+c.id+'">Excluir</button></td></tr>';
     }).join('');
     var porCat={};
@@ -978,16 +1011,16 @@ VIEWS.cartao={
       +'<button class="btn pink" type="submit">Lançar compra</button></form></div>'
       +'</section>'
       +'<section class="grid3">'
-      +kcard('Gastos no cartão · mês',brl(total),'pink','<p class="muted">inclui parcelas de compras anteriores</p>')
+      +kcard('Compras desta fatura',mes.length,'pink','<p class="muted">compras e parcelas das faturas que vencem neste mês</p>')
       +kcard('Faturas que vencem no mês',brl(faturas),'gold','<p class="muted">soma das faturas com vencimento neste mês</p>')
-      +kcard('Cartões',S.cards.length,'cyan','<p class="muted">compra até o fechamento entra na fatura do mês</p>')
+      +kcard('Cartões',S.cards.length,'cyan','<p class="muted">compra até o dia do fechamento entra nesta fatura; depois, na seguinte</p>')
       +'</section>'
       +'<section class="panel"><h3>Seus cartões</h3>'
       +(cardRows?'<div class="tblwrap"><table class="tbl"><thead><tr><th>Cartão</th><th>Limite</th><th>Fecha dia</th><th>Vence dia</th><th class="num">Fatura</th><th></th></tr></thead><tbody>'+cardRows+'</tbody></table></div>':'<p class="empty">Nenhum cartão cadastrado.</p>')
       +'</section>'
       +pagarFaturasHtml(m)
-      +'<section class="panel"><h3>Gastos por categoria · '+mLong(m)+'</h3>'+barras+'</section>'
-      +'<section class="panel"><h3>Compras e parcelas do mês</h3>'+(lista?'<ul class="txlist">'+lista+'</ul>':'<p class="empty">Nenhuma compra neste mês.</p>')+'</section>';
+      +'<section class="panel"><h3>Gastos por categoria nesta fatura</h3>'+barras+'</section>'
+      +'<section class="panel"><h3>Compras desta fatura</h3>'+(lista?'<ul class="txlist">'+lista+'</ul>':'<p class="empty">Nenhuma compra nesta fatura.</p>')+'</section>';
   }
 };
 /* ===================== 4. CONTAS (saldo de cada conta, com os movimentos do mês) ===================== */
@@ -1643,7 +1676,14 @@ var FRM={
     var t=num(F(f,'total').value),nome=F(f,'nome').value.trim();
     if(!nome)return flash(F(f,'nome'));
     if(t<=0)return flash(F(f,'total'));
-    S.loans.push({id:uid(),name:nome,total:t,installment:num(F(f,'parcela').value),payments:[]});
+    S.loans.push({id:uid(),name:nome,total:t,installment:num(F(f,'parcela').value),start:F(f,'dt').value||'',parcelas:parseInt(F(f,'parcelas').value,10)||0,payments:[]});
+    persist();
+  },
+  loanInfo:function(f){
+    var l=byId(S.loans,f.dataset.id);
+    if(!l)return;
+    l.start=F(f,'dt').value||'';
+    l.parcelas=parseInt(F(f,'parcelas').value,10)||0;
     persist();
   },
   addPayment:function(f){
