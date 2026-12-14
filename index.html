@@ -314,7 +314,7 @@ body.mobile .pagrow{grid-template-columns:1fr}
   <p class="motto">Quem anota controla. Quem controla guarda. Quem guarda conquista.</p>
   <nav class="tabs" id="tabs" aria-label="Seções"></nav>
   <main id="view"></main>
-  <p class="foot">Versão 10 (13/12/2026) · valores em reais (BRL) · dados salvos na nuvem · iPhone: Compartilhar → Adicionar à Tela de Início</p>
+  <p class="foot">Versão 11 (13/12/2026) · valores em reais (BRL) · dados salvos na nuvem · iPhone: Compartilhar → Adicionar à Tela de Início</p>
 </div>
 <script>
 (function(){
@@ -585,15 +585,14 @@ function accMoves(acc,s,e){
     });
   });
   S.loans.forEach(function(l){
-    if(!l.pagas||!l.start||!(num(l.installment)>0))return;
-    var n=parseInt(l.parcelas,10)||0,ins=num(l.installment);
-    Object.keys(l.pagas).forEach(function(key){
-      if(l.pagas[key]!==acc.id)return;
-      var k=parcelaNumero(l,key);
-      if(k<1||(n>0&&k>n))return;
-      var iso=isoDate(parcelaVencimento(l,key));
-      if(iso>=sStr&&iso<=eStr)out.push({date:iso,value:-ins,label:'Empréstimo '+l.name+' · parcela '+k+(n>0?'/'+n:''),kind:'emprestimo'});
-    });
+    if(!l.banco||l.banco!==acc.id||!l.start||!(num(l.installment)>0))return;
+    var N=parseInt(l.parcelas,10)||0,P=num(l.installment),base=loanBase(l),bd=loanBaseData(l),lim=N-loanAmortTotal(l);
+    for(var k=base+1;k<=lim;k++){
+      var d=loanDue(l,k);
+      if(!(d>bd))continue;
+      var iso=isoDate(d);
+      if(iso>=sStr&&iso<=eStr)out.push({date:iso,value:-P,label:'Empréstimo '+l.name+' · parcela '+k+(N>0?'/'+N:''),kind:'emprestimo'});
+    }
   });
   out.sort(function(a,b){return a.date<b.date?-1:(a.date>b.date?1:0);});
   return out;
@@ -652,7 +651,7 @@ function normalize(d){
     })(),
     transactions:toArr(d.transactions),
     salary:{value:num(sal.value),payDay:clamp(parseInt(sal.payDay,10)||5,1,31),accountId:sal.accountId||null},
-    loans:toArr(d.loans).map(function(l){return Object.assign({},l,{payments:toArr(l.payments)});}),
+    loans:toArr(d.loans).map(function(l){return Object.assign({},l,{payments:toArr(l.payments),amort:toArr(l.amort)});}),
     accounts:toArr(d.accounts),
     fixed:toArr(d.fixed).map(function(f){return Object.assign({},f,{paid:(f.paid&&typeof f.paid==='object')?f.paid:{}});}),
     goals:toArr(d.goals),
@@ -873,99 +872,90 @@ VIEWS.despesas={
   }
 };
 /* ===================== 2. EMPRÉSTIMOS ===================== */
-function loanMesesPassados(l){
-  var ini=parseIso(l.start),hoje=startToday();
-  return (hoje.getFullYear()-ini.getFullYear())*12+(hoje.getMonth()-ini.getMonth());
+function loanDue(l,k){
+  var ini=parseIso(l.start),d=new Date(ini.getFullYear(),ini.getMonth()+k,1),dia=parseInt(l.dia,10)||ini.getDate();
+  return new Date(d.getFullYear(),d.getMonth(),Math.min(dia,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));
 }
-function loanAbatidas(l){
-  if(!l.start||!(num(l.installment)>0))return 0;
-  var n=parseInt(l.parcelas,10)||0,k=loanMesesPassados(l);
-  return clamp(k,0,n>0?n:Math.max(0,k));
+function loanAmortTotal(l){
+  return (l.amort||[]).reduce(function(a,x){return a+(parseInt(x.qty,10)||0);},0);
+}
+function loanTemJaPagas(l){
+  return l.jaPagas!==undefined&&l.jaPagas!==null&&l.jaPagas!=='';
+}
+function loanBase(l){
+  var N=parseInt(l.parcelas,10)||0;
+  if(loanTemJaPagas(l))return clamp(parseInt(l.jaPagas,10)||0,0,N);
+  if(!l.start)return 0;
+  var ini=parseIso(l.start),hoje=startToday();
+  return clamp((hoje.getFullYear()-ini.getFullYear())*12+(hoje.getMonth()-ini.getMonth())-1,0,N);
+}
+function loanBaseData(l){
+  var hoje=startToday();
+  if(loanTemJaPagas(l))return l.jaPagasEm?parseIso(l.jaPagasEm):hoje;
+  return new Date(hoje.getFullYear(),hoje.getMonth(),0);
+}
+function loanAuto(l){
+  var N=parseInt(l.parcelas,10)||0;
+  if(!l.start||!(N>0))return 0;
+  var base=loanBase(l),bd=loanBaseData(l),hoje=startToday(),lim=N-loanAmortTotal(l),c=0;
+  for(var k=base+1;k<=lim;k++){var d=loanDue(l,k);if(d>bd&&d<=hoje)c++;}
+  return c;
+}
+function loanResumo(l){
+  var N=parseInt(l.parcelas,10)||0,P=num(l.installment),T=num(l.total),am=loanAmortTotal(l),base=loanBase(l),auto=loanAuto(l);
+  var pagas=Math.min(N,base+am+auto),faltam=Math.max(0,N-pagas),pago=Math.min(T,pagas*P);
+  return {N:N,P:P,T:T,am:am,base:base,auto:auto,pagas:pagas,faltam:faltam,pago:pago,saldo:Math.max(0,T-pago),prox:(faltam>0&&l.start)?loanDue(l,base+auto+1):null};
 }
 function loanPaid(l){
-  return Math.min(num(l.total),num(l.installment)*loanAbatidas(l)+paidOf(l));
+  return loanResumo(l).pago;
 }
-function parcelaNumero(l,key){
-  var ini=parseIso(l.start);
-  return (+key.slice(0,4)-ini.getFullYear())*12+(+key.slice(5,7)-1-ini.getMonth());
-}
-function parcelaVencimento(l,key){
-  var ini=parseIso(l.start),y=+key.slice(0,4),mo=+key.slice(5,7)-1;
-  return new Date(y,mo,Math.min(ini.getDate(),new Date(y,mo+1,0).getDate()));
-}
-function loanSched(l){
-  if(!l.start)return null;
-  var n=parseInt(l.parcelas,10)||0,ins=num(l.installment),t=num(l.total),ab=loanAbatidas(l),s=Math.max(0,t-loanPaid(l)),ini=parseIso(l.start);
-  return {n:n,ins:ins,ab:ab,saldo:s,prox:(s<=0||(n>0&&ab>=n))?null:addMonthsDate(ini,ab+1),fim:n>0?addMonthsDate(ini,n):null};
-}
-function parcelaMesHtml(l,m){
-  if(!l.start)return '<p class="muted">Informe a data de início abaixo para ver as parcelas deste mês.</p>';
-  var ins=num(l.installment),n=parseInt(l.parcelas,10)||0,k=parcelaNumero(l,m);
-  if(!(ins>0))return '<p class="muted">Informe a parcela mensal abaixo para ver o pagamento deste mês.</p>';
-  if(k<1)return '<p class="muted">Ainda não há parcela neste mês.</p>';
-  if(n>0&&k>n)return '<p class="muted">O empréstimo já terminou neste mês.</p>';
-  var on=!!l.pagas&&typeof l.pagas[m]==='string',banco=on?(l.pagas[m]||''):'';
-  var abatida=k<=loanAbatidas(l);
-  return '<div class="pagrow"><div><b>Parcela '+k+(n>0?' de '+n:'')+' · '+brl(ins)+'</b><div class="muted">vence em '+fmtDateObj(parcelaVencimento(l,m))+' · '+(abatida?'já abatida no saldo':'abate no saldo quando o mês chegar')+'</div></div>'
-    +'<label class="switch"><input type="checkbox" data-chg="pagaParcela" data-id="'+l.id+'" data-ym="'+m+'"'+(on?' checked':'')+'><span class="slider"></span><span>Pagar</span></label>'
-    +(on?'<select class="inp" data-chg="pagaParcelaBanco" data-id="'+l.id+'" data-ym="'+m+'">'+bancoOptions(banco)+'</select>':'<span class="muted">de qual banco?</span>')+'</div>';
+function debitoOptions(sel,vazio){
+  return '<option value="">'+vazio+'</option>'+S.accounts.map(function(a){return '<option value="'+a.id+'"'+(a.id===sel?' selected':'')+'>'+esc(a.name)+'</option>';}).join('');
 }
 VIEWS.emprestimos={
   html:function(){
-    var m=S.ui.month,tot=0,paid=0,inst=0,sd=0;
-    S.loans.forEach(function(l){var p=loanPaid(l),t=num(l.total);tot+=t;paid+=p;inst+=num(l.installment);sd+=Math.max(0,t-p);});
-    var prog=tot>0?clamp(paid/tot,0,1)*100:0;
     var cards=S.loans.map(function(l){
-      var t=num(l.total),p=loanPaid(l),s=Math.max(0,t-p),ins=num(l.installment),pr=t>0?clamp(p/t,0,1)*100:0;
-      var sc=loanSched(l);
-      var rest=(sc&&sc.n>0)?Math.max(0,sc.n-sc.ab):(ins>0?Math.ceil(s/ins):'—');
-      if(s<=0)rest=0;
-      var info;
-      if(!sc)info='<p class="muted">Informe a data de início abaixo: o saldo passa a abater sozinho, mês a mês.</p>';
-      else if(!(ins>0))info='<p class="muted">Informe a parcela mensal abaixo para o saldo abater sozinho.</p>';
-      else info='<p class="muted">Abatidas sozinhas: '+sc.ab+(sc.n>0?' de '+sc.n:'')+' parcelas'+(s<=0?' · empréstimo quitado':(sc.prox?' · próxima em '+fmtDateObj(sc.prox):''))+(sc.fim?' · termina em '+pad(sc.fim.getMonth()+1)+'/'+sc.fim.getFullYear():'')+'</p>';
-      var pays=(l.payments||[]).slice().sort(function(a,b){return String(b.date||'').localeCompare(String(a.date||''));});
-      var li=pays.map(function(x){
-        return '<li><span>'+fmtDate(x.date)+'</span><b class="green">'+brl(x.value)+'</b><button class="mini" data-act="delPayment" data-loan="'+l.id+'" data-id="'+x.id+'">Excluir</button></li>';
-      }).join('')||'<li class="empty">Nenhum pagamento extra registrado.</li>';
+      var r=loanResumo(l),conta=byId(S.accounts,l.banco),dia=parseInt(l.dia,10)||'';
+      var linhaParcelas=r.N>0
+        ?(r.faltam>0?'Pagas '+r.pagas+' · faltam '+r.faltam+' de '+r.N+' parcelas':'Empréstimo quitado · '+r.pagas+' de '+r.N+' parcelas pagas')
+        :'Pagas '+r.pagas+' · informe o número de parcelas em Editar dados';
+      var amLi=(l.amort||[]).slice().sort(function(a,b){return String(b.date||'').localeCompare(String(a.date||''));}).map(function(x){
+        return '<li><span>'+x.qty+(x.qty>1?' parcelas':' parcela')+' amortizadas · '+fmtDate(x.date)+'</span><button class="mini" data-act="delAmort" data-loan="'+l.id+'" data-id="'+x.id+'">Excluir</button></li>';
+      }).join('');
       return '<article class="panel"><div class="row between"><h3>'+esc(l.name)+'</h3><button class="mini" data-act="delLoan" data-id="'+l.id+'">Excluir</button></div>'
-        +'<div class="bar big"><div class="fill" style="width:'+pr.toFixed(1)+'%;background:linear-gradient(90deg,#22e6ff,#3dff8f);box-shadow:0 0 12px #22e6ff"></div></div>'
-        +info
-        +'<div class="mgrid">'+mstat('Valor total',brl(t),'cyan')+mstat('Já pago',brl(p),'green')+mstat('Parcela mensal',brl(ins),'orange')
-        +mstat('Saldo devedor',brl(s),'pink')+mstat('Progresso',pct(pr),'gold')+mstat('Parcelas restantes',rest,'')+'</div>'
-        +parcelaMesHtml(l,m)
-        +'<form data-form="loanInfo" data-id="'+l.id+'" class="row wrap pay">'
-        +'<span class="muted">Início:</span>'
-        +dateField('li-'+l.id,l.start||todayStr())
-        +'<input class="inp" name="parcela" type="number" step="0.01" min="0" value="'+(num(l.installment)||'')+'" placeholder="Parcela mensal">'
-        +'<input class="inp" name="parcelas" type="number" min="1" max="600" value="'+(parseInt(l.parcelas,10)||'')+'" placeholder="Nº de parcelas">'
-        +'<button class="btn cyan" type="submit">Salvar dados do empréstimo</button></form>'
-        +'<form data-form="addPayment" data-id="'+l.id+'" class="row wrap pay">'
-        +'<input class="inp" name="valor" type="number" step="0.01" min="0" placeholder="Valor extra">'
-        +dateField('pag-'+l.id,defaultDate(m))
-        +'<button class="btn green" type="submit">Registrar pagamento extra</button></form>'
-        +'<ul class="list">'+li+'</ul></article>';
+        +'<p><b>'+linhaParcelas+'</b></p>'
+        +'<p class="muted">Saldo devedor '+brl(r.saldo)+' · parcela '+brl(r.P)+(dia?' · dia '+dia+' (débito automático)':'')+'</p>'
+        +(r.prox?'<p class="muted">Próximo débito '+fmtDateObj(r.prox)+(conta?' · '+esc(conta.name):'')+'</p>':'')
+        +'<form data-form="loanAmort" data-id="'+l.id+'" class="row wrap pay">'
+        +'<input class="inp" name="qtd" type="number" min="1" max="600" placeholder="Parcelas amortizadas">'
+        +'<button class="btn green" type="submit">Registrar amortização</button></form>'
+        +(amLi?'<ul class="list">'+amLi+'</ul>':'')
+        +'<details class="pay"><summary class="muted">Editar dados</summary>'
+        +'<form data-form="loanEdit" data-id="'+l.id+'" class="formgrid">'
+        +'<input class="inp" name="nome" value="'+esc(l.name)+'" placeholder="Nome">'
+        +'<input class="inp" name="principal" type="number" step="0.01" min="0" value="'+(num(l.principal)||'')+'" placeholder="Valor do empréstimo">'
+        +'<input class="inp" name="total" type="number" step="0.01" min="0" value="'+(num(l.total)||'')+'" placeholder="Valor total a pagar">'
+        +'<input class="inp" name="parcela" type="number" step="0.01" min="0" value="'+(num(l.installment)||'')+'" placeholder="Valor da parcela">'
+        +'<small class="muted">Data de início</small>'
+        +dateField('le-'+l.id,l.start||todayStr())
+        +'<input class="inp" name="parcelas" type="number" min="1" max="600" value="'+(parseInt(l.parcelas,10)||'')+'" placeholder="Número de parcelas">'
+        +'<input class="inp" name="dia" type="number" min="1" max="31" value="'+dia+'" placeholder="Dia do pagamento (1 a 31)">'
+        +'<input class="inp" name="pagas" type="number" min="0" value="'+(loanTemJaPagas(l)?parseInt(l.jaPagas,10):'')+'" placeholder="Quantas parcelas já pagas">'
+        +'<select class="inp" name="banco">'+debitoOptions(l.banco||'','Sem banco')+'</select>'
+        +'<button class="btn cyan" type="submit">Salvar</button></form></details></article>';
     }).join('');
-    return '<section class="grid4">'
-      +kcard('Valor total',brl(tot),'cyan')
-      +kcard('Já pago',brl(paid),'green')
-      +kcard('Parcela mensal',brl(inst),'orange')
-      +kcard('Saldo devedor',brl(sd),'pink')
-      +'</section>'
-      +'<p class="muted">As parcelas abatem sozinhas do saldo, mês a mês, desde a data de início. A chavinha Pagar mostra de qual banco saiu a parcela do mês; quando ligada, o valor sai dessa conta na data da parcela.</p>'
-      +'<section class="grid2">'
-      +'<div class="panel"><h3>Novo empréstimo</h3><form data-form="addLoan" class="formgrid">'
+    return '<section class="panel"><h3>Novo empréstimo</h3><form data-form="addLoan" class="formgrid">'
       +'<input class="inp" name="nome" placeholder="Nome (ex.: Financiamento do carro)">'
-      +'<input class="inp" name="total" type="number" step="0.01" min="0" placeholder="Valor total">'
-      +'<input class="inp" name="parcela" type="number" step="0.01" min="0" placeholder="Parcela mensal">'
-      +'<small class="muted">Data de início do empréstimo</small>'
+      +'<input class="inp" name="principal" type="number" step="0.01" min="0" placeholder="Valor do empréstimo">'
+      +'<input class="inp" name="total" type="number" step="0.01" min="0" placeholder="Valor total a pagar">'
+      +'<input class="inp" name="parcela" type="number" step="0.01" min="0" placeholder="Valor da parcela">'
+      +'<small class="muted">Data de início</small>'
       +dateField('loanNew',todayStr())
       +'<input class="inp" name="parcelas" type="number" min="1" max="600" placeholder="Número de parcelas">'
-      +'<button class="btn cyan" type="submit">Adicionar empréstimo</button></form></div>'
-      +'<div class="panel"><h3>Progresso geral</h3><div class="kpi gold">'+pct(prog)+'</div>'
-      +'<div class="bar big"><div class="fill" style="width:'+prog.toFixed(1)+'%;background:linear-gradient(90deg,#ffd447,#3dff8f);box-shadow:0 0 12px #ffd447"></div></div>'
-      +'<p class="muted">Já pago '+brl(paid)+' de '+brl(tot)+'</p></div>'
-      +'</section>'
+      +'<input class="inp" name="dia" type="number" min="1" max="31" placeholder="Dia do pagamento (1 a 31)">'
+      +'<input class="inp" name="pagas" type="number" min="0" placeholder="Quantas parcelas já pagas">'
+      +'<select class="inp" name="banco">'+debitoOptions('','Banco do débito (opcional)')+'</select>'
+      +'<button class="btn cyan" type="submit">Cadastrar empréstimo</button></form></section>'
       +(cards||'<p class="empty">Nenhum empréstimo cadastrado.</p>');
   }
 };
@@ -1660,6 +1650,10 @@ var ACT={
     S.transactions=S.transactions.filter(function(t){return t.id!==el.dataset.id;});persist();});},
   delLoan:function(el){twoClick(el,function(){
     S.loans=S.loans.filter(function(l){return l.id!==el.dataset.id;});persist();});},
+  delAmort:function(el){twoClick(el,function(){
+    var l=byId(S.loans,el.dataset.loan);
+    if(l)l.amort=(l.amort||[]).filter(function(x){return x.id!==el.dataset.id;});
+    persist();});},
   delPayment:function(el){twoClick(el,function(){
     var l=byId(S.loans,el.dataset.loan);
     if(l)l.payments=(l.payments||[]).filter(function(p){return p.id!==el.dataset.id;});
@@ -1699,8 +1693,6 @@ var CHG={
   fixAcc:function(el){var f=byId(S.fixed,el.dataset.id);if(f){f.accountId=el.value||null;saveSoft();}},
   pagaFatura:function(el){var c=byId(S.cards,el.dataset.id);if(!c)return;c.pagas=c.pagas||{};if(el.checked)c.pagas[el.dataset.ym]=firstAcc()||'';else delete c.pagas[el.dataset.ym];persist();},
   pagaBanco:function(el){var c=byId(S.cards,el.dataset.id);if(!c)return;c.pagas=c.pagas||{};c.pagas[el.dataset.ym]=el.value||'';persist();},
-  pagaParcela:function(el){var l=byId(S.loans,el.dataset.id);if(!l)return;l.pagas=l.pagas||{};if(el.checked)l.pagas[el.dataset.ym]=firstAcc()||'';else delete l.pagas[el.dataset.ym];persist();},
-  pagaParcelaBanco:function(el){var l=byId(S.loans,el.dataset.id);if(!l)return;l.pagas=l.pagas||{};l.pagas[el.dataset.ym]=el.value||'';persist();},
   goalTarget:function(el){var g=byId(S.goals,el.dataset.id);if(g){g.target=Math.max(0,num(el.value));saveSoft();}}
 };
 
@@ -1721,25 +1713,44 @@ var FRM={
     persist();
   },
   addLoan:function(f){
-    var t=num(F(f,'total').value),nome=F(f,'nome').value.trim();
+    var nome=F(f,'nome').value.trim(),total=num(F(f,'total').value),parcela=num(F(f,'parcela').value),nParc=parseInt(F(f,'parcelas').value,10)||0,start=F(f,'dt').value||'',txt=F(f,'pagas').value;
     if(!nome)return flash(F(f,'nome'));
-    if(t<=0)return flash(F(f,'total'));
-    S.loans.push({id:uid(),name:nome,total:t,installment:num(F(f,'parcela').value),start:F(f,'dt').value||'',parcelas:parseInt(F(f,'parcelas').value,10)||0,payments:[]});
+    if(total<=0)return flash(F(f,'total'));
+    if(parcela<=0)return flash(F(f,'parcela'));
+    if(nParc<1)return flash(F(f,'parcelas'));
+    var dia=parseInt(F(f,'dia').value,10);
+    var l={id:uid(),name:nome,principal:num(F(f,'principal').value),total:total,installment:parcela,start:start,parcelas:nParc,dia:(dia>=1&&dia<=31)?dia:(start?parseIso(start).getDate():1),banco:F(f,'banco').value||'',amort:[]};
+    if(txt!==''){l.jaPagas=Math.max(0,parseInt(txt,10)||0);l.jaPagasEm=todayStr();}
+    S.loans.push(l);
     persist();
   },
-  loanInfo:function(f){
+  loanEdit:function(f){
     var l=byId(S.loans,f.dataset.id);
     if(!l)return;
-    l.start=F(f,'dt').value||'';
-    l.parcelas=parseInt(F(f,'parcelas').value,10)||0;
+    var nome=F(f,'nome').value.trim();
+    if(!nome)return flash(F(f,'nome'));
+    var start=F(f,'dt').value||l.start||'',txt=F(f,'pagas').value,antes=loanTemJaPagas(l)?String(parseInt(l.jaPagas,10)):'',dia=parseInt(F(f,'dia').value,10);
+    l.name=nome;
+    l.principal=num(F(f,'principal').value);
+    l.total=num(F(f,'total').value);
     l.installment=num(F(f,'parcela').value);
+    l.start=start;
+    l.parcelas=parseInt(F(f,'parcelas').value,10)||0;
+    l.dia=(dia>=1&&dia<=31)?dia:(start?parseIso(start).getDate():1);
+    l.banco=F(f,'banco').value||'';
+    if(txt===''){delete l.jaPagas;delete l.jaPagasEm;}
+    else{
+      var novo=String(Math.max(0,parseInt(txt,10)||0));
+      if(novo!==antes||!l.jaPagasEm)l.jaPagasEm=todayStr();
+      l.jaPagas=parseInt(novo,10);
+    }
     persist();
   },
-  addPayment:function(f){
-    var l=byId(S.loans,f.dataset.id),v=num(F(f,'valor').value);
-    if(!l||v<=0)return flash(F(f,'valor'));
-    l.payments=l.payments||[];
-    l.payments.push({id:uid(),value:v,date:F(f,'dt').value||defaultDate(S.ui.month)});
+  loanAmort:function(f){
+    var l=byId(S.loans,f.dataset.id),q=parseInt(F(f,'qtd').value,10);
+    if(!l||!(q>0))return flash(F(f,'qtd'));
+    if(q>loanResumo(l).faltam)return flash(F(f,'qtd'));
+    l.amort=(l.amort||[]).concat([{id:uid(),qty:q,date:todayStr()}]);
     persist();
   },
   addAccount:function(f){
