@@ -214,6 +214,7 @@ body.mobile .fx{grid-template-columns:minmax(0,1fr) minmax(90px,120px)}
 body:not(.signed-in) .app{display:none}
 .brand{display:flex;align-items:center;gap:calc(16px*var(--k));flex-wrap:wrap}
 .quick{display:flex;flex-direction:column;align-items:flex-start;gap:calc(6px*var(--k))}
+.quick-row{display:flex;flex-wrap:wrap;gap:calc(6px*var(--k))}
 .qbtn{appearance:none;cursor:pointer;white-space:nowrap;font-weight:800;font-size:calc(12px*var(--k));color:#f6ecff;background:rgba(22,6,36,.7);border:1px solid rgba(34,230,255,.45);border-radius:999px;padding:calc(6px*var(--k)) calc(12px*var(--k));transition:.15s}
 .qbtn:hover{border-color:var(--cyan)}
 .qbtn.on{color:#16041f;background:linear-gradient(90deg,var(--cyan),#7ff6ff);border-color:transparent;box-shadow:0 0 14px rgba(34,230,255,.55)}
@@ -296,7 +297,7 @@ body.mobile .pagrow{grid-template-columns:1fr}
       <div class="logo">FINANÇAS</div>
       <div class="quick">
         <button class="qbtn" data-quick data-act="tab" data-tab="transacoes">🧾 Transações</button>
-        <button class="qbtn" data-quick data-act="tab" data-tab="objetivos">🎯 Objetivo</button>
+        <div class="quick-row"><button class="qbtn" data-quick data-act="tab" data-tab="objetivos">🎯 Objetivo</button><button class="qbtn" data-quick data-act="tab" data-tab="categorias">🏷️ Categorias</button></div>
       </div>
     </div>
     <div class="ctrl">
@@ -314,7 +315,7 @@ body.mobile .pagrow{grid-template-columns:1fr}
   <p class="motto">Quem anota controla. Quem controla guarda. Quem guarda conquista.</p>
   <nav class="tabs" id="tabs" aria-label="Seções"></nav>
   <main id="view"></main>
-  <p class="foot">Versão 13 (13/12/2026) · valores em reais (BRL) · dados salvos na nuvem · iPhone: Compartilhar → Adicionar à Tela de Início</p>
+  <p class="foot">Versão 14 (25/12/2026) · valores em reais (BRL) · dados salvos na nuvem · iPhone: Compartilhar → Adicionar à Tela de Início</p>
 </div>
 <script>
 (function(){
@@ -582,16 +583,6 @@ function accMoves(acc,s,e){
       var ano=+ym.slice(0,4),mes=+ym.slice(5,7),ultimo=new Date(ano,mes,0).getDate();
       var iso=isoDate(new Date(ano,mes-1,Math.min(cardDueDay(c),ultimo)));
       if(iso>=sStr&&iso<=eStr)out.push({date:iso,value:-val,label:'Fatura '+c.name,kind:'fatura'});
-    });
-  });
-  S.loans.forEach(function(l){
-    if(!l.pagos||!l.start)return;
-    var r=loanResumo(l);
-    Object.keys(pagosMap(l.pagos)).forEach(function(key){
-      var k=parseInt(key,10);
-      if(l.pagos[key]!==acc.id||k<=r.n0||k>r.lim)return;
-      var iso=isoDate(loanDue(l,k));
-      if(iso>=sStr&&iso<=eStr)out.push({date:iso,value:-r.P,label:'Empréstimo '+l.name+' · parcela '+k+(r.N>0?'/'+r.N:''),kind:'emprestimo'});
     });
   });
   out.sort(function(a,b){return a.date<b.date?-1:(a.date>b.date?1:0);});
@@ -941,12 +932,12 @@ VIEWS.emprestimos={
       var chave='<label class="switch"><input type="checkbox" data-chg="quitado" data-id="'+l.id+'"'+(r.quit?' checked':'')+'><span class="slider"></span><span>Quitado</span></label>';
       var paga=r.ultimo
         ?'<div class="pagrow"><div><b>Parcela '+r.ultimo+' paga</b>'+(temData?'<div class="muted">vencimento '+fmtDateObj(loanDue(l,r.ultimo))+'</div>':'')+'</div>'
-          +'<label class="switch"><input type="checkbox" data-chg="pagaParcela" data-id="'+l.id+'" data-k="'+r.ultimo+'" checked><span class="slider"></span><span>Pagar</span></label>'
-          +'<select class="inp" data-chg="pagaParcelaBanco" data-id="'+l.id+'" data-k="'+r.ultimo+'">'+bancoOptions(r.mapa[r.ultimo])+'</select></div>'
+          +'<label class="switch"><input type="checkbox" data-chg="pagaParcela" data-id="'+l.id+'" data-k="'+r.ultimo+'" checked><span class="slider"></span><span>Pago</span></label>'
+          +'<span></span></div>'
         :'';
       var prox=(r.prox&&N>0&&!r.quit)
         ?'<div class="pagrow"><div><b>Próxima parcela '+r.prox+'</b>'+(temData?'<div class="muted">'+(loanDue(l,r.prox)<hoje?'vencida em ':'vence em ')+fmtDateObj(loanDue(l,r.prox))+'</div>':'')+'</div>'
-          +'<label class="switch"><input type="checkbox" data-chg="pagaParcela" data-id="'+l.id+'" data-k="'+r.prox+'"><span class="slider"></span><span>Pagar</span></label><span></span></div>'
+          +'<label class="switch"><input type="checkbox" data-chg="pagaParcela" data-id="'+l.id+'" data-k="'+r.prox+'"><span class="slider"></span><span>Pago</span></label><span></span></div>'
         :'';
       var amLi=(l.amort||[]).slice().sort(function(a,b){return String(b.date||'').localeCompare(String(a.date||''));}).map(function(x){
         return '<li><span>'+x.qty+(x.qty>1?' parcelas':' parcela')+' amortizadas · '+fmtDate(x.date)+'</span><button class="mini" data-act="delAmort" data-loan="'+l.id+'" data-id="'+x.id+'">Excluir</button></li>';
@@ -1229,12 +1220,10 @@ VIEWS.balanco={
 };
 /* ===================== 7. TRANSAÇÕES (com Categorias dentro) ===================== */
 VIEWS.transacoes={
-  html:function(){
-    var sub=S.ui.txSub||'lancamentos';
-    var abas='<div class="subtabs"><button class="tab'+(sub==='lancamentos'?' on':'')+'" data-act="txSub" data-s="lancamentos">Lançamentos</button>'
-      +'<button class="tab'+(sub==='categorias'?' on':'')+'" data-act="txSub" data-s="categorias">Categorias</button></div>';
-    return abas+(sub==='categorias'?catsHtml():lancHtml());
-  }
+  html:function(){return lancHtml();}
+};
+VIEWS.categorias={
+  html:function(){return catsHtml();}
 };
 function recByCat(m){var o={};txsOf(m).forEach(function(t){if(t.type==='receita'&&t.categoryId)o[t.categoryId]=(o[t.categoryId]||0)+num(t.value);});return o;}
 function catOptionsAll(sel,withNone){
@@ -1722,7 +1711,6 @@ var CHG={
   pagaFatura:function(el){var c=byId(S.cards,el.dataset.id);if(!c)return;c.pagas=c.pagas||{};if(el.checked)c.pagas[el.dataset.ym]=firstAcc()||'';else delete c.pagas[el.dataset.ym];persist();},
   pagaBanco:function(el){var c=byId(S.cards,el.dataset.id);if(!c)return;c.pagas=c.pagas||{};c.pagas[el.dataset.ym]=el.value||'';persist();},
   pagaParcela:function(el){var l=byId(S.loans,el.dataset.id);if(!l)return;l.pagos=pagosMap(l.pagos);if(el.checked)l.pagos[el.dataset.k]='';else delete l.pagos[el.dataset.k];persist();},
-  pagaParcelaBanco:function(el){var l=byId(S.loans,el.dataset.id);if(!l)return;l.pagos=pagosMap(l.pagos);l.pagos[el.dataset.k]=el.value||'';persist();},
   quitado:function(el){var l=byId(S.loans,el.dataset.id);if(!l)return;l.quitado=el.checked;persist();},
   goalTarget:function(el){var g=byId(S.goals,el.dataset.id);if(g){g.target=Math.max(0,num(el.value));saveSoft();}}
 };
