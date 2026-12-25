@@ -262,6 +262,8 @@ body.mobile .fx>label.chk{grid-column:1/-1}
 tr.grp td{font-size:10.5px;font-weight:900;text-transform:uppercase;letter-spacing:.1em;color:var(--gold);padding-top:14px;border-bottom:1px solid var(--line-soft)}
 @media (max-width:640px){.pagrow{grid-template-columns:1fr}}
 body.mobile .pagrow{grid-template-columns:1fr}
+label.mini{display:inline-flex;align-items:center;gap:calc(6px*var(--k));cursor:pointer}
+label.mini input{accent-color:var(--pink);width:16px;height:16px;margin:0}
 </style>
 </head>
 <body>
@@ -315,7 +317,7 @@ body.mobile .pagrow{grid-template-columns:1fr}
   <p class="motto">Quem anota controla. Quem controla guarda. Quem guarda conquista.</p>
   <nav class="tabs" id="tabs" aria-label="Seções"></nav>
   <main id="view"></main>
-  <p class="foot">Versão 14 (25/12/2026) · valores em reais (BRL) · dados salvos na nuvem · iPhone: Compartilhar → Adicionar à Tela de Início</p>
+  <p class="foot">Versão 15 (25/12/2026) · valores em reais (BRL) · dados salvos na nuvem · iPhone: Compartilhar → Adicionar à Tela de Início</p>
 </div>
 <script>
 (function(){
@@ -534,6 +536,15 @@ function cicloFatura(c,ref){
   var ini=f+1<=diasAnt?new Date(y,mo-2,f+1):new Date(y,mo-1,1);
   var fim=new Date(y,mo-1,Math.min(f,diasRef));
   return 'compras de '+pad(ini.getDate())+'/'+pad(ini.getMonth()+1)+' a '+pad(fim.getDate())+'/'+pad(fim.getMonth()+1);
+}
+function cardDisponivel(c){
+  var usado=0;
+  allCharges().forEach(function(x){
+    if(x.cardId!==c.id)return;
+    var venc=monthShift(x.ref,cardOffset(c)),paga=!!c.pagas&&typeof c.pagas[venc]==='string';
+    if(!paga)usado+=x.value;
+  });
+  return Math.max(0,num(c.limit)-usado);
 }
 function pagarFaturasHtml(m){
   if(!S.cards.length)return '';
@@ -931,13 +942,11 @@ VIEWS.emprestimos={
             :'Informe o número de parcelas em Editar dados');
       var chave='<label class="switch"><input type="checkbox" data-chg="quitado" data-id="'+l.id+'"'+(r.quit?' checked':'')+'><span class="slider"></span><span>Quitado</span></label>';
       var paga=r.ultimo
-        ?'<div class="pagrow"><div><b>Parcela '+r.ultimo+' paga</b>'+(temData?'<div class="muted">vencimento '+fmtDateObj(loanDue(l,r.ultimo))+'</div>':'')+'</div>'
-          +'<label class="switch"><input type="checkbox" data-chg="pagaParcela" data-id="'+l.id+'" data-k="'+r.ultimo+'" checked><span class="slider"></span><span>Pago</span></label>'
-          +'<span></span></div>'
+        ?'<p class="muted">Parcela '+r.ultimo+' confirmada · <button class="mini" data-act="desfazerParcela" data-id="'+l.id+'" data-k="'+r.ultimo+'">Desfazer</button></p>'
         :'';
       var prox=(r.prox&&N>0&&!r.quit)
         ?'<div class="pagrow"><div><b>Próxima parcela '+r.prox+'</b>'+(temData?'<div class="muted">'+(loanDue(l,r.prox)<hoje?'vencida em ':'vence em ')+fmtDateObj(loanDue(l,r.prox))+'</div>':'')+'</div>'
-          +'<label class="switch"><input type="checkbox" data-chg="pagaParcela" data-id="'+l.id+'" data-k="'+r.prox+'"><span class="slider"></span><span>Pago</span></label><span></span></div>'
+          +'<label class="mini"><input type="checkbox" data-chg="confirmaParcela" data-id="'+l.id+'" data-k="'+r.prox+'"><span>Confirmar</span></label><span></span></div>'
         :'';
       var amLi=(l.amort||[]).slice().sort(function(a,b){return String(b.date||'').localeCompare(String(a.date||''));}).map(function(x){
         return '<li><span>'+x.qty+(x.qty>1?' parcelas':' parcela')+' amortizadas · '+fmtDate(x.date)+'</span><button class="mini" data-act="delAmort" data-loan="'+l.id+'" data-id="'+x.id+'">Excluir</button></li>';
@@ -1025,7 +1034,7 @@ VIEWS.cartao={
       var ref=monthShift(m,-cardOffset(c)),inv=cardInvoice(c,ref),dd=Math.min(cardDueDay(c),mr.e.getDate());
       faturas+=inv;
       return '<tr><td><input class="inp" value="'+esc(c.name)+'" data-chg="cardName" data-id="'+c.id+'"></td>'
-        +'<td><input class="inp" type="number" step="0.01" min="0" value="'+num(c.limit)+'" data-chg="cardLimit" data-id="'+c.id+'"></td>'
+        +'<td><input class="inp" type="number" step="0.01" min="0" value="'+num(c.limit)+'" data-chg="cardLimit" data-id="'+c.id+'"><div class="muted">disponível '+brl(cardDisponivel(c))+'</div></td>'
         +'<td><button class="mini" data-act="openPick" data-kind="cardClose" data-id="'+c.id+'">dia '+cardCloseDay(c)+'</button></td>'
         +'<td><button class="mini" data-act="openPick" data-kind="card" data-id="'+c.id+'">dia '+cardDueDay(c)+'</button></td>'
         +'<td class="num">'+brl(inv)+'<br><small class="muted">'+cicloFatura(c,ref)+'</small><br><small class="muted">vence dia '+pad(dd)+'/'+m.slice(5,7)+'</small></td>'
@@ -1667,6 +1676,7 @@ var ACT={
     S.transactions=S.transactions.filter(function(t){return t.id!==el.dataset.id;});persist();});},
   delLoan:function(el){twoClick(el,function(){
     S.loans=S.loans.filter(function(l){return l.id!==el.dataset.id;});persist();});},
+  desfazerParcela:function(el){var l=byId(S.loans,el.dataset.id);if(!l)return;l.pagos=pagosMap(l.pagos);delete l.pagos[el.dataset.k];persist();},
   delAmort:function(el){twoClick(el,function(){
     var l=byId(S.loans,el.dataset.loan);
     if(l)l.amort=(l.amort||[]).filter(function(x){return x.id!==el.dataset.id;});
@@ -1710,7 +1720,7 @@ var CHG={
   fixAcc:function(el){var f=byId(S.fixed,el.dataset.id);if(f){f.accountId=el.value||null;saveSoft();}},
   pagaFatura:function(el){var c=byId(S.cards,el.dataset.id);if(!c)return;c.pagas=c.pagas||{};if(el.checked)c.pagas[el.dataset.ym]=firstAcc()||'';else delete c.pagas[el.dataset.ym];persist();},
   pagaBanco:function(el){var c=byId(S.cards,el.dataset.id);if(!c)return;c.pagas=c.pagas||{};c.pagas[el.dataset.ym]=el.value||'';persist();},
-  pagaParcela:function(el){var l=byId(S.loans,el.dataset.id);if(!l)return;l.pagos=pagosMap(l.pagos);if(el.checked)l.pagos[el.dataset.k]='';else delete l.pagos[el.dataset.k];persist();},
+  confirmaParcela:function(el){var l=byId(S.loans,el.dataset.id);if(!l)return;l.pagos=pagosMap(l.pagos);if(el.checked)l.pagos[el.dataset.k]='';else delete l.pagos[el.dataset.k];persist();},
   quitado:function(el){var l=byId(S.loans,el.dataset.id);if(!l)return;l.quitado=el.checked;persist();},
   goalTarget:function(el){var g=byId(S.goals,el.dataset.id);if(g){g.target=Math.max(0,num(el.value));saveSoft();}}
 };
